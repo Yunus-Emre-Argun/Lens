@@ -1,149 +1,130 @@
+<div align="center">
+
+<img src="docs/images/lens-icon.png" alt="Lens ikonu" width="120" />
+
 # Lens
 
-Bir fabrikanın daha önce ürettiği nevresim ürünlerini, yeni bir ürün görseli
-verildiğinde geçmiş görseller arasından **görsel benzerlik** yoluyla bulmaya
-yarayan bir Windows masaüstü uygulaması.
+**Bir görsel ver, benzer ürünleri bulsun.**
 
-## Amaç
+Nevresim/tekstil desenleri için yapay zekâ destekli, tamamen yerel çalışan
+görsel benzerlik arama uygulaması.
 
-Kullanıcı bir ürün görseli verir (dosya seçerek veya sürükle-bırak ile) ve
-bir minimum benzerlik (%) eşiği girer. Sistem, seçilen ürün klasöründeki
-görseller arasından bu eşiği geçen (en fazla **15**) adayı (similarity
-score ile) azalan sırada listeler. Sistem kesin "bu üründür" kararı vermez;
-nihai kararı kullanıcı verir. Öncelik **recall**'dır — doğru ürünü kaçırmak,
-birkaç fazla aday göstermekten daha kötü kabul edilir.
+![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6?logo=windows)
+![.NET](https://img.shields.io/badge/.NET-8%20WPF-512BD4?logo=dotnet)
+![ONNX Runtime](https://img.shields.io/badge/ONNX%20Runtime-CPU-005CED?logo=onnx)
+![Model](https://img.shields.io/badge/model-CLIP%20ViT--B%2F16-F7931E)
+![Durum](https://img.shields.io/badge/durum-pilot%20%2F%20MVP-yellow)
 
-## Güncel Durum
+</div>
 
-**Bu proje henüz production onayı almamıştır.** FAZ 4A-4E (config/cache
-mimarisi, dosya tarama/hata toleransı, logging, UI, reliability hardening)
-tamamlandı; ardından bir "manager requirement paketi" turu (2026-09-03)
-minimum benzerlik eşiği + en fazla 15 sonuç, shared/paylaşılan index +
-tek-yazarlı kilit, sabit 50MB/50MP reddinin kaldırılması ve auto-index
-checkbox'ını ekledi (detay: `docs/DECISIONS.md` #60-65). FAZ 4F (gerçek
-~5000 görsellik veri setinde doğrulama), FAZ 4G (fabrika rollout) ve gerçek
-UNC/SMB üzerinde manuel lock/atomic-save kabul testi henüz yapılmadı.
-Detay: [`docs/ROADMAP.md`](docs/ROADMAP.md), [`docs/PRODUCTION_CHECKLIST.md`](docs/PRODUCTION_CHECKLIST.md).
+<p align="center">
+  <img src="docs/images/lens-search.png" alt="Lens arama ekranı" width="100%" />
+</p>
 
-Final AI model seçimi (CLIP) hâlâ **provisional/reversible** bir karardır,
-production için kesin değildir — bkz. [`docs/DECISIONS.md`](docs/DECISIONS.md)
-"Not Yet Decided" bölümü.
+---
 
-## Güncel Mimari (özet)
+## 🧩 Problem → Çözüm
 
+| 😩 Önce | ✅ Lens ile |
+|---|---|
+| Binlerce eski ürün görseli arasında "bunu daha önce üretmiş miydik?" sorusu elle, gözle aranıyor. | Görseli sürükle-bırak → saniyeler içinde en benzer adaylar **benzerlik yüzdesiyle** sıralanıyor. |
+| Dosya adları tutarsız, metinle arama işe yaramıyor. | Arama **görselin kendisi** üzerinden yapılıyor; dosya adına ihtiyaç yok. |
+| Bulut servisine ürün görseli göndermek istenmiyor. | Her şey **kullanıcının bilgisayarında** çalışıyor; internet gerekmiyor. |
+
+> Lens kesin "bu ürün" kararı vermez — **en yakın adayları gösterir, son kararı kullanıcı verir.**
+> Öncelik *recall*: doğru ürünü kaçırmak, birkaç fazla aday göstermekten daha kötü kabul edilir.
+
+## ⚙️ Nasıl Çalışır?
+
+```mermaid
+flowchart LR
+    A[🖼️ Sorgu görseli<br/>sürükle-bırak] --> B[🧠 AI modeli<br/>görseli vektöre çevirir]
+    C[📁 Ürün klasörü<br/>yerel veya ağ] --> D[🗂️ Index<br/>tek sefer çıkarılır, cache'lenir]
+    B --> E[📐 Cosine benzerlik]
+    D --> E
+    E --> F[🏆 Eşiği geçen<br/>en benzer sonuçlar]
 ```
-WPF UI → Ürün klasörü (local / UNC) → ImageIndex (dosya tarama + hata toleransı)
-       → ClipEmbedder (ImageSharp preprocessing → CLIP ONNX, CPU)
-       → <ÜrünKlasörü>\.lens\index.json (shared, atomic write, tek-yazarlı kilit)
-       → Cosine similarity (brute-force) → eşiği geçen en fazla 15 sonuç
-```
 
-Detaylı veri akışı ve bileşen sorumlulukları için:
-[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+1. **Klasörü seç** — ürün görsellerinin olduğu klasör (yerel ya da `\\sunucu\pay`).
+2. **Indexle** — her görselin "parmak izi" (embedding) bir kez çıkarılır ve klasörün içine kaydedilir; ekip aynı index'i paylaşır.
+3. **Ara** — sorgu görselini bırak, minimum benzerlik eşiğini ve sonuç sayısını seç.
+4. **Karşılaştır** — sonuçlara tıklayıp büyük önizlemede yan yana incele.
 
-## Gereksinimler
+## ✨ Öne Çıkanlar
 
-- **Çalıştırmak için:** Windows 10/11 x64. Self-contained publish kullanıldığı
-  için hedef makinede .NET runtime kurulu olması **gerekmez**.
-- **Geliştirmek için:** Windows, [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0),
-  Git. Python yalnızca `benchmark/` altındaki model-export/değerlendirme
-  araçları için gerekir (uygulamanın runtime'ı değildir).
+- 🖱️ **Sürükle-bırak** ile sorgu, çift tıkla büyük önizleme
+- 🎚️ **Minimum benzerlik (%)** ve **en fazla sonuç** ayarı
+- 🔄 **Otomatik index güncelleme** — yeni/değişen/silinen dosyalar aramadan önce algılanır
+- 🌐 **Ağ klasörü desteği** — paylaşılan index, tek-yazarlı kilit, atomik kayıt
+- 🛡️ **Hata toleransı** — bozuk/desteklenmeyen dosyalar aramayı durdurmaz, ayrıca raporlanır
+- 🔒 **Tamamen offline** — görseller hiçbir yere gönderilmez
+- 📦 **Tek tıkla kurulum** — ClickOnce paketi, .NET kurulumu gerektirmez
 
-## Geliştirme Ortamında Çalıştırma (hızlı özet)
+## 🕰️ Gelişim
 
-```
-git clone <repo-url>
+<table>
+  <tr>
+    <th>İlk MVP</th>
+    <th>Güncel arayüz</th>
+  </tr>
+  <tr>
+    <td><img src="docs/images/lens-mvp.png" alt="Lens ilk MVP arayüzü" /></td>
+    <td><img src="docs/images/lens-search.png" alt="Lens güncel arayüz" /></td>
+  </tr>
+</table>
+
+> Güncel ekran görüntüsündeki **model seçimi (DINOv2 Base)** ayrı bir pilot branch'te
+> denenmektedir; ana uygulama şu an **CLIP ViT-B/16** kullanır.
+
+## 🛠️ Teknoloji
+
+| Katman | Kullanılan |
+|---|---|
+| Arayüz | C# · .NET 8 · WPF |
+| AI çıkarımı | ONNX Runtime (CPU) · CLIP ViT-B/16 görüntü encoder'ı |
+| Görsel işleme | SixLabors.ImageSharp |
+| Arama | Cosine similarity (brute-force, binlerce görsel için yeterli) |
+| Depolama | Klasör içinde JSON index (`.lens/index.json`) — veritabanı yok |
+| Model deneyleri | Python (`benchmark/`) — yalnızca geliştirme aracı |
+
+## 🚀 Hızlı Başlangıç
+
+```bash
+git clone https://github.com/Yunus-Emre-Argun/Lens.git
 cd Lens
 dotnet build Lens.sln
 dotnet run --project src/Lens.Desktop
 ```
 
-CLIP ONNX modeli repoda **yoktur** (bkz. aşağıdaki "ONNX Modeli" bölümü) —
-model dosyası elle yerleştirilmeden uygulama embed/arama işlevini kullanamaz.
-Adım adım kurulum (model yerleştirme, örnek veri, appsettings.json, test):
-[`docs/DEVELOPMENT_SETUP.md`](docs/DEVELOPMENT_SETUP.md).
+> ONNX model dosyası boyutu nedeniyle repoda yoktur; yerleştirme adımları:
+> [`docs/DEVELOPMENT_SETUP.md`](docs/DEVELOPMENT_SETUP.md) · model bilgisi: [`docs/MODEL_CARD.md`](docs/MODEL_CARD.md)
 
-## ONNX Modeli Neden Repoda Değil
+## 📚 Daha Fazlası
 
-`models/clip-vision-b16-openai.onnx` (CLIP vision encoder, `openai/clip-vit-base-patch16`'dan
-export edilmiş) büyük bir binary dosya olduğu ve model dağıtım/lisans yaklaşımı
-ayrıca değerlendirileceği için `.gitignore` ile commit dışı bırakılmıştır
-(bkz. `docs/DECISIONS.md` #28). Model kaynağı, export yöntemi, giriş/çıkış
-boyutları, lisans ve doğrulama bilgileri için: [`docs/MODEL_CARD.md`](docs/MODEL_CARD.md).
-
-## Config, Index ve Log Konumları
-
-**[Faz 1, 2026-09-03]** Embedding index'i artık ürün klasörünün kendi
-içindedir (paylaşılan, `.lens/index.json`) — config ve log dosyaları hâlâ
-`%LocalAppData%\Lens\` altındadır:
-
-| Ne | Nerede |
-|---|---|
-| Admin varsayılan ürün dizini | `appsettings.json` (exe yanında, salt-okunur şablon) |
-| Kullanıcı override / config / auto-index tercihi | `%LocalAppData%\Lens\config\` |
-| **Embedding index (shared)** | `<Ürün Klasörü>\.lens\index.json` (+ `.lens\index.lock` — tek-yazarlı kilit dosyası) |
-| Log dosyaları | `%LocalAppData%\Lens\logs\lens-yyyyMMdd.log` (30 gün retention) |
-
-Detay: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/DECISIONS.md`](docs/DECISIONS.md) #61-62.
-
-## UNC Ürün Klasörü Kullanımı
-
-Ürün klasörü yerel bir dizin veya bir ağ paylaşımı (UNC, `\\sunucu\pay\...`)
-olabilir. UNC erişimi yavaş/kesintili olabileceğinden, açılış ve indeksleme
-öncesi kontroller arka planda (`Task.Run`) çalışır — UI donmaz; geçici bir
-ağ hatasında önceki geçerli index korunur (bkz. `docs/DECISIONS.md` #55, #57).
-
-## Build / Publish (özet)
-
-```
-dotnet build Lens.sln -c Release
-dotnet publish src/Lens.Desktop/Lens.Desktop.csproj -c Release -r win-x64 --self-contained true -o publish/<hedef-klasör>
-```
-
-Publish çıktısının **tamamı** (exe + .NET runtime + ONNX Runtime + model +
-`appsettings.json`) hedef makineye kopyalanmalıdır — yalnızca `.exe` yeterli
-değildir. Detaylı adımlar, önkoşul kontrolleri ve rollback yaklaşımı için:
-[`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) (genel release süreci) ve
-[`docs/DEMO_DEPLOYMENT_GUIDE.md`](docs/DEMO_DEPLOYMENT_GUIDE.md) (ilk pilot/demo'ya özel).
-
-## Bilinen Production Kısıtları
-
-- Gerçek ~5000 görsellik veri setinde ölçüm henüz yapılmadı (FAZ 4F, bekliyor).
-- Çoklu Lens örneği / eşzamanlı yazım koruması yok (bilinçli olarak ertelendi).
-- `SixLabors.ImageSharp` MIT değil, Six Labors Split License ile lisanslanıyor —
-  ticari kullanım için lisans uygunluğu **teyit edilmelidir**
-  (bkz. [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)).
-- Code signing / Application Control (Smart App Control) engeli fabrika
-  workstation'larında henüz doğrulanmadı (bkz. `docs/DEMO_DEPLOYMENT_GUIDE.md`).
-- Diğer bilinçli olarak ertelenen maddeler ve açık kararlar için:
-  [`docs/PRODUCTION_CHECKLIST.md`](docs/PRODUCTION_CHECKLIST.md).
-
-## Kapsam Dışı (Bugünkü Uygulamada)
-
-- Text search
-- Login / kullanıcı yönetimi / yetkilendirme
-- Ürün ekleme ekranı / CRUD / DB'ye yazma
-- Fabrika veritabanı entegrasyonu (kalıcı olarak kapsam dışı — bkz. DECISIONS.md #31)
-- Kullanıcı geçmişi, raporlama
-
-## Dokümantasyon
+<details>
+<summary><b>Teknik dokümantasyon</b></summary>
 
 | Doküman | İçerik |
 |---|---|
-| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Güncel mimari ve veri akışı |
-| [`docs/MODEL_CARD.md`](docs/MODEL_CARD.md) | CLIP ONNX modeli hakkında her şey |
-| [`docs/DEVELOPMENT_SETUP.md`](docs/DEVELOPMENT_SETUP.md) | Sıfırdan geliştirme ortamı kurulumu |
-| [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | Genel release/dağıtım süreci |
-| [`docs/DEMO_DEPLOYMENT_GUIDE.md`](docs/DEMO_DEPLOYMENT_GUIDE.md) | İlk pilot/demo dağıtımı |
-| [`docs/PROJECT_CONTEXT.md`](docs/PROJECT_CONTEXT.md) | Gereksinimlerin tarihçesi |
-| [`docs/DECISIONS.md`](docs/DECISIONS.md) | Alınan/alınmamış tüm kararlar |
-| [`docs/ROADMAP.md`](docs/ROADMAP.md) | Faz faz uygulama geçmişi ve durumu |
-| [`docs/PRODUCTION_REQUIREMENTS.md`](docs/PRODUCTION_REQUIREMENTS.md) | Production gereksinimleri |
-| [`docs/PRODUCTION_CHECKLIST.md`](docs/PRODUCTION_CHECKLIST.md) | Rollout öncesi açık maddeler |
-| [`docs/DATA_PRIVACY.md`](docs/DATA_PRIVACY.md) | Veri işleme/gizlilik notu |
-| [`docs/RELEASE_PROCESS.md`](docs/RELEASE_PROCESS.md) | GitHub/release süreci önerisi |
-| [`docs/ARCHITECTURE_PROPOSAL.md`](docs/ARCHITECTURE_PROPOSAL.md) | Tarihsel mimari toplantı hazırlığı (karar içermez) |
-| [`CONTRIBUTING.md`](CONTRIBUTING.md) | Katkı/geliştirme kuralları |
-| [`SECURITY.md`](SECURITY.md) | Güvenlik açığı bildirimi |
+| [`ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Mimari ve veri akışı |
+| [`MODEL_CARD.md`](docs/MODEL_CARD.md) | CLIP ONNX modeli |
+| [`DEVELOPMENT_SETUP.md`](docs/DEVELOPMENT_SETUP.md) | Geliştirme ortamı kurulumu |
+| [`DEPLOYMENT.md`](docs/DEPLOYMENT.md) · [`CLICKONCE.md`](docs/CLICKONCE.md) | Dağıtım ve kurulum paketi |
+| [`DECISIONS.md`](docs/DECISIONS.md) | Alınan / bekleyen kararlar |
+| [`ROADMAP.md`](docs/ROADMAP.md) | Faz faz gelişim |
+| [`PRODUCTION_CHECKLIST.md`](docs/PRODUCTION_CHECKLIST.md) | Production öncesi açık maddeler |
+| [`DATA_PRIVACY.md`](docs/DATA_PRIVACY.md) | Veri gizliliği notu |
 | [`CHANGELOG.md`](CHANGELOG.md) | Sürüm geçmişi |
-| [`CLAUDE.md`](CLAUDE.md) | AI-asistan çalışma kuralları |
+
+</details>
+
+<details>
+<summary><b>Bilinen kısıtlar</b></summary>
+
+- Proje pilot/MVP aşamasındadır; production onayı henüz yoktur.
+- Gerçek ~5000 görsellik veri setinde ölçüm ve fabrika rollout'u bekliyor.
+- Final model seçimi (CLIP) geri alınabilir bir karardır.
+- `SixLabors.ImageSharp` ticari kullanım lisansı teyit edilmelidir ([`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)).
+- Kapsam dışı: metin arama, login, ürün ekleme/CRUD, raporlama.
+
+</details>
